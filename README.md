@@ -5,6 +5,8 @@ let them fight each other, and measure their Elo.** Runs locally and uses all yo
 
 ```bash
 ./run.sh            # or: uv run chesslab   → http://127.0.0.1:8642
+./install-desktop.sh  # adds "ChessBot Lab" to your app launcher
+./stop.sh           # stops the background server the launcher started
 ```
 
 ## What you can do
