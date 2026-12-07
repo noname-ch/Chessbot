@@ -51,7 +51,8 @@ def state():
 
 # ------------------------------------------------------------------- bots
 PARAM_TYPES = {"depth": int, "time_limit": float, "qsearch": bool, "use_pst": bool, "temperature": float,
-               "style_weight": float, "use_book": bool, "book_plies": int}
+               "style_weight": float, "use_book": bool, "book_plies": int,
+               "blunder_rate": float, "aggression": float}
 
 
 def clean_params(p):

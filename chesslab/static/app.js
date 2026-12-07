@@ -44,11 +44,12 @@ async function refresh() {
 function botOptions(selected, { includeAnchors = true } = {}) {
   const groups = [
     ["Your bots", playable().filter((b) => !b.builtin)],
+    ["Opponent ladder", playable().filter((b) => b.ladder).sort((a, b) => a.est_elo - b.est_elo)],
     ["Python bots", playable().filter((b) => b.kind === "python")],
-    ["Anchors & engines", includeAnchors ? playable().filter((b) => b.builtin && b.kind !== "python") : []],
+    ["Anchors & engines", includeAnchors ? playable().filter((b) => b.builtin && !b.ladder && b.kind !== "python") : []],
   ];
   return groups.filter(([, l]) => l.length).map(([g, l]) =>
-    `<optgroup label="${g}">${l.map((b) => `<option value="${b.id}" ${b.id === selected ? "selected" : ""}>${esc(b.name)}${b.anchor_elo ? ` (${b.anchor_elo})` : ""}</option>`).join("")}</optgroup>`).join("");
+    `<optgroup label="${g}">${l.map((b) => `<option value="${b.id}" ${b.id === selected ? "selected" : ""}>${esc(b.name)}${b.anchor_elo ? ` (${b.anchor_elo})` : b.est_elo ? ` (~${b.est_elo})` : ""}</option>`).join("")}</optgroup>`).join("");
 }
 
 function fillBotSelects() {
@@ -363,6 +364,7 @@ setInterval(async () => {
 // ============================================================ bots view
 function eloBadge(b) {
   if (b.anchor_elo) return `<div class="elo-badge"><div class="v">${b.anchor_elo}</div><div class="l">anchor Elo</div></div>`;
+  if (b.est_elo) return `<div class="elo-badge"><div class="v">~${b.est_elo}</div><div class="l">est. Elo</div></div>`;
   if (b.elo_test) return `<div class="elo-badge"><div class="v">${b.elo_test.elo}</div><div class="l">± ${b.elo_test.ci95} · ${b.elo_test.games} games</div></div>`;
   return `<div class="elo-badge"><div class="v muted">?</div><div class="l">not tested</div></div>`;
 }
@@ -374,6 +376,8 @@ function paramSummary(p) {
   if (p.style_weight) parts.push(`style ${p.style_weight}`);
   if (!p.qsearch) parts.push("no quiescence");
   if (!p.use_pst) parts.push("material only");
+  if (p.blunder_rate) parts.push(`blunders ${pct(p.blunder_rate)}`);
+  if (p.aggression) parts.push(p.aggression > 0 ? `aggressive ${p.aggression}` : `cautious ${-p.aggression}`);
   return parts.join(" · ");
 }
 
@@ -415,10 +419,14 @@ function botCard(b) {
 function renderBots() {
   const mine = S.bots.filter((b) => !b.builtin);
   const py = S.bots.filter((b) => b.kind === "python");
-  const built = S.bots.filter((b) => b.builtin && b.kind !== "python");
+  const ladder = S.bots.filter((b) => b.ladder).sort((a, b) => a.est_elo - b.est_elo);
+  const built = S.bots.filter((b) => b.builtin && !b.ladder && b.kind !== "python");
   $("#bots-list").innerHTML = `
     <div class="bot-section"><h3>Your bots</h3>${mine.length ? `<div class="bot-grid">${mine.map(botCard).join("")}</div>` :
       '<div class="empty">No bots yet. Train one from real games or create an engine bot.</div>'}</div>
+    <div class="bot-section"><h3>Opponent ladder <span class="muted" style="text-transform:none">(characters to play against, beginner to super-GM)</span></h3>
+      <div class="bot-grid">${ladder.map(botCard).join("")}</div>
+      ${S.stockfish ? "" : '<div class="hint">Ladder levels above 1250 need Stockfish: run <code>./get-stockfish.sh</code> and restart.</div>'}</div>
     <div class="bot-section"><h3>Python bots <span class="muted" style="text-transform:none">(drop .py files in the bots/ folder, then reload)</span></h3>${py.length ? `<div class="bot-grid">${py.map(botCard).join("")}</div>` : '<div class="empty">None found.</div>'}</div>
     <div class="bot-section"><h3>Anchors & engines</h3><div class="bot-grid">${built.map(botCard).join("")}</div></div>`;
 }
@@ -461,6 +469,10 @@ window.openBotEditor = function (id) {
       </div>
       <div class="row">
         <label>Randomness (temperature, pawns) <input type="number" name="temperature" min="0" max="3" step="0.05" value="${p.temperature}"></label>
+        <label>Blunder rate (0–1) <input type="number" name="blunder_rate" min="0" max="1" step="0.01" value="${p.blunder_rate}"></label>
+      </div>
+      <div class="row">
+        <label>Aggression (−2…2) <input type="number" name="aggression" min="-2" max="2" step="0.1" value="${p.aggression}"></label>
         ${trained ? `<label>Style weight <input type="number" name="style_weight" min="0" max="3" step="0.05" value="${p.style_weight}"></label>` : ""}
       </div>
       ${trained ? `<div class="row"><label class="inline"><input type="checkbox" name="use_book" ${p.use_book ? "checked" : ""}> Use opening book</label>
@@ -470,14 +482,16 @@ window.openBotEditor = function (id) {
         <label class="inline"><input type="checkbox" name="use_pst" ${p.use_pst ? "checked" : ""} ${trained ? "disabled" : ""}> Positional tables</label>
       </div>
       <p class="hint">Depth 0 = no search (trained bots play purely by learned style). Higher depth = stronger but slower. Randomness makes the bot pick
-        sub-optimal moves more often (human-like mistakes). Changing these resets the bot's Elo test.</p>
+        sub-optimal moves more often (human-like mistakes); blunder rate plays a completely random move; aggression favours checks, captures and
+        attacking the king (negative = cautious). Changing these resets the bot's Elo test.</p>
       <div class="row"><button class="btn primary">${b ? "Save" : "Create"}</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div>
     </form>`;
   $("#modal").hidden = false;
   $("#bot-form").onsubmit = guard(async (e) => {
     e.preventDefault();
     const f = e.target;
-    const params = { depth: +f.depth.value, time_limit: +f.time_limit.value, temperature: +f.temperature.value, qsearch: f.qsearch.checked };
+    const params = { depth: +f.depth.value, time_limit: +f.time_limit.value, temperature: +f.temperature.value, qsearch: f.qsearch.checked,
+      blunder_rate: +f.blunder_rate.value, aggression: +f.aggression.value };
     if (!trained) params.use_pst = f.use_pst.checked;
     if (trained) Object.assign(params, { style_weight: +f.style_weight.value, use_book: f.use_book.checked, book_plies: +f.book_plies.value });
     const body = { name: f.name.value, description: f.description.value, params };
@@ -613,7 +627,7 @@ function renderAnchors() {
     ${anchors.map((a) => `<tr><td>${esc(a.name)} <span class="hint" style="display:inline">${esc(a.description || "")}</span></td><td class="num">${a.anchor_elo}</td></tr>`).join("")}</table>`;
   $("#sf-hint").innerHTML = S.stockfish
     ? `Stockfish found (${esc(S.stockfish)}): its UCI_Elo levels serve as well-calibrated anchors.`
-    : `The built-in anchors' ratings are rough estimates. For calibrated ratings, install Stockfish (<code>sudo pacman -S stockfish</code>) and restart the app: it adds Stockfish anchors at 1350–2500 Elo. You can override anchor ratings in <code>data/anchor_overrides.json</code>.`;
+    : `Install Stockfish (<code>./get-stockfish.sh</code>) for extra anchors from 1350 to 2500 and the stronger ladder bots. The built-in anchors were calibrated against Stockfish's UCI_Elo levels; override them in <code>data/anchor_overrides.json</code>.`;
 }
 
 function eloChart(history) {

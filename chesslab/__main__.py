@@ -27,7 +27,7 @@ def main():
     if args.cmd == "list":
         from . import bots
         for spec in bots.list_specs():
-            elo = spec.get("anchor_elo") or (spec.get("elo_test") or {}).get("elo") or ""
+            elo = spec.get("anchor_elo") or spec.get("est_elo") or (spec.get("elo_test") or {}).get("elo") or ""
             print(f"{spec['id']:32} {spec['kind']:8} {str(elo):6} {spec['name']}")
     elif args.cmd == "uci":
         from . import uci

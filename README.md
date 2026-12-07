@@ -7,6 +7,7 @@ let them fight each other, and measure their Elo.** Runs locally and uses all yo
 ./run.sh            # or: uv run chesslab   → http://127.0.0.1:8642
 ./install-desktop.sh  # adds "ChessBot Lab" to your app launcher
 ./stop.sh           # stops the background server the launcher started
+./get-stockfish.sh  # optional but recommended: official Stockfish → calibrated anchors + strong ladder bots
 ```
 
 ## What you can do
@@ -14,7 +15,7 @@ let them fight each other, and measure their Elo.** Runs locally and uses all yo
 | Tab | |
 |---|---|
 | **Train** | Upload PGN files (export from lichess.org / chess.com) or import a user's public games by username. Pick a player and train a bot that plays like them. |
-| **Bots** | All bots: trained, engine, Python plugins, anchors. Edit strength (depth, time, randomness, style), clone, self-play train, delete. |
+| **Bots** | The **opponent ladder** – 12 characters from Pip (~300, just learned the moves) to Titan (~3190) – plus all your bots: trained, engine, Python plugins, anchors. Edit strength (depth, time, randomness, style), clone, self-play train, delete. |
 | **Play** | Play any bot (drag or click to move). Your results give *you* an Elo too. |
 | **Arena** | Watch two bots live, run N-game matches, or round-robin tournaments with a crosstable. |
 | **Elo Test** | Adaptive gauntlet vs anchor bots → maximum-likelihood Elo ± 95% CI, plus a mate-puzzle tactics test. |
@@ -38,16 +39,21 @@ and re-tunes the evaluation on the outcomes.
 
 ## Elo
 
-Anchor bots have fixed ratings (Random 250 … Strong 1500). These are **rough estimates**.
-For calibrated ratings install Stockfish – it's picked up automatically and adds anchors at
-UCI_Elo 1350/1600/1900/2200/2500:
+All ratings in the lab are on **Stockfish's `UCI_Elo` scale**. The built-in anchors were
+calibrated against Stockfish's limited-strength levels (220 games):
 
-```bash
-sudo pacman -S stockfish
-```
+| Anchor | Random | Greedy | Novice | Casual | Club | Strong |
+|---|---|---|---|---|---|---|
+| Elo | 150 | 400 | 950 | 1300 | 1650 | 1900 |
 
-Override any anchor rating in `data/anchor_overrides.json`, e.g. `{"anchor-club": 1250}`.
-Editing a bot's parameters resets its rating (old games no longer describe it).
+With Stockfish installed (`./get-stockfish.sh`, or `stockfish` on your PATH) the lab adds
+anchors at 1350/1600/1900/2200/2500 and the stronger ladder characters. Override any anchor
+in `data/anchor_overrides.json`, e.g. `{"anchor-club": 1600}`. Editing a bot's parameters
+resets its rating (old games no longer describe it).
+
+**Opponent ladder.** Pip, Lottie, Bram, Nadia, Otto and Freya run on the lab's own engine
+with personalities (blunder rate, aggression, randomness); their ratings were measured with
+40–60 games each (±60). Sven → Titan are Stockfish at `UCI_Elo` 1750–3190.
 
 ## Write your own bot (like RLBot)
 

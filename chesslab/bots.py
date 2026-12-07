@@ -16,7 +16,7 @@ import numpy as np
 
 from .base import BaseBot
 from .evaluation import Evaluator, default_weights
-from .paths import ANCHORS_FILE, BOTS_DIR, MODELS_DIR, PLUGINS_DIR
+from .paths import ANCHORS_FILE, BOTS_DIR, MODELS_DIR, PLUGINS_DIR, ROOT
 from .policy import Policy
 from .search import MATE, MATE_BOUND, Searcher, score_to_text
 
@@ -29,36 +29,74 @@ DEFAULT_PARAMS = {
     "style_weight": 0.0,   # how strongly the learned policy (style) biases move choice
     "use_book": True,      # play the learned opening book
     "book_plies": 16,
+    "blunder_rate": 0.0,   # chance per move to play a completely random move (beginner-style)
+    "aggression": 0.0,     # bonus (pawns) for checks / captures / approaching the enemy king; <0 = cautious
 }
 
 # --------------------------------------------------------------- built-ins
-# Anchor ratings are rough estimates on a human-like (online blitz-ish) scale. If Stockfish is
-# installed, its UCI_Elo levels are added as better-calibrated anchors. Override any anchor's
-# rating in data/anchor_overrides.json:  {"anchor-club": 1300}
+# Anchor ratings were measured against Stockfish's UCI_Elo levels (220 games, Dec 2026; ±50-100):
+#   Random 152, Greedy 394, Novice 935, Casual 1284, Club 1637, Strong 1881.
+# So every rating in the lab is on Stockfish's UCI_Elo scale (anchored to computer rating
+# lists). Override any anchor's rating in data/anchor_overrides.json:  {"anchor-club": 1600}
 BUILTIN = [
-    {"id": "anchor-random", "name": "Random Mover", "kind": "random", "anchor_elo": 250,
+    {"id": "anchor-random", "name": "Random Mover", "kind": "random", "anchor_elo": 150,
      "description": "Plays a uniformly random legal move."},
-    {"id": "anchor-greedy", "name": "Greedy", "kind": "engine", "anchor_elo": 550,
+    {"id": "anchor-greedy", "name": "Greedy", "kind": "engine", "anchor_elo": 400,
      "params": {"depth": 1, "qsearch": False, "use_pst": False, "time_limit": 1.0},
      "description": "Grabs the most material right now; ignores recaptures."},
-    {"id": "anchor-novice", "name": "Novice", "kind": "engine", "anchor_elo": 800,
+    {"id": "anchor-novice", "name": "Novice", "kind": "engine", "anchor_elo": 950,
      "params": {"depth": 1, "qsearch": True, "temperature": 0.35, "time_limit": 1.0},
      "description": "1-ply + captures, a bit random."},
-    {"id": "anchor-casual", "name": "Casual", "kind": "engine", "anchor_elo": 1050,
+    {"id": "anchor-casual", "name": "Casual", "kind": "engine", "anchor_elo": 1300,
      "params": {"depth": 2, "qsearch": True, "temperature": 0.15, "time_limit": 1.0},
      "description": "2-ply search with quiescence."},
-    {"id": "anchor-club", "name": "Club", "kind": "engine", "anchor_elo": 1300,
+    {"id": "anchor-club", "name": "Club", "kind": "engine", "anchor_elo": 1650,
      "params": {"depth": 3, "time_limit": 1.5},
      "description": "3-ply alpha-beta search."},
-    {"id": "anchor-strong", "name": "Strong", "kind": "engine", "anchor_elo": 1500,
+    {"id": "anchor-strong", "name": "Strong", "kind": "engine", "anchor_elo": 1900,
      "params": {"depth": 5, "time_limit": 3.0},
      "description": "Up to 5-ply iterative deepening, 3s per move."},
 ]
 STOCKFISH_LEVELS = [1350, 1600, 1900, 2200, 2500]
 
+# Opponent ladder: characters to play against, from total beginner to super-GM.
+# est_elo: engine characters measured vs the anchors (40-60 games each, ±60); Stockfish ones = UCI_Elo.
+LADDER = [
+    {"id": "ladder-pip", "name": "Pip", "est_elo": 300,
+     "params": {"depth": 1, "qsearch": False, "blunder_rate": 0.65, "temperature": 1.0},
+     "description": "Just learned how the pieces move. Mostly moves at random."},
+    {"id": "ladder-lottie", "name": "Lottie", "est_elo": 450,
+     "params": {"depth": 1, "qsearch": False, "blunder_rate": 0.3, "temperature": 0.6, "aggression": 0.8},
+     "description": "Loves giving check. Every check. Whether it's good or not."},
+    {"id": "ladder-bram", "name": "Bram", "est_elo": 650,
+     "params": {"depth": 1, "blunder_rate": 0.18, "temperature": 0.45, "aggression": -0.3},
+     "description": "Cautious and slow, but still hangs a piece now and then."},
+    {"id": "ladder-nadia", "name": "Nadia", "est_elo": 1000,
+     "params": {"depth": 2, "blunder_rate": 0.08, "temperature": 0.35, "aggression": 0.6},
+     "description": "Goes straight for your king. Sacrifices first, asks questions later."},
+    {"id": "ladder-otto", "name": "Otto", "est_elo": 1150,
+     "params": {"depth": 2, "blunder_rate": 0.03, "temperature": 0.2, "aggression": -0.4},
+     "description": "Solid defender who loves to trade pieces and grind endgames."},
+    {"id": "ladder-freya", "name": "Freya", "est_elo": 1500,
+     "params": {"depth": 3, "temperature": 0.1, "aggression": 0.3, "time_limit": 1.5},
+     "description": "Sharp club player with a nose for tactics."},
+    {"id": "ladder-sven", "name": "Sven", "uci_elo": 1750, "description": "Strong club player. Punishes loose pieces."},
+    {"id": "ladder-ada", "name": "Ada", "uci_elo": 2000, "description": "Expert. Positional, patient, rarely blunders."},
+    {"id": "ladder-kasimir", "name": "Kasimir", "uci_elo": 2300, "description": "Master strength. Converts every small edge."},
+    {"id": "ladder-imogen", "name": "Imogen", "uci_elo": 2600, "description": "Grandmaster. Good luck."},
+    {"id": "ladder-greta", "name": "Greta", "uci_elo": 2900, "description": "Super-GM level."},
+    {"id": "ladder-titan", "name": "Titan", "uci_elo": 3190, "description": "The strongest Stockfish level that still has a limiter. Basically unbeatable."},
+]
+
 
 def stockfish_path():
-    return os.environ.get("CHESSLAB_STOCKFISH") or shutil.which("stockfish")
+    """$CHESSLAB_STOCKFISH, then engines/stockfish (see get-stockfish.sh), then PATH."""
+    local = ROOT / "engines" / "stockfish"
+    if os.environ.get("CHESSLAB_STOCKFISH"):
+        return os.environ["CHESSLAB_STOCKFISH"]
+    if local.exists() and os.access(local, os.X_OK):
+        return str(local)
+    return shutil.which("stockfish")
 
 
 def _builtin_specs():
@@ -87,6 +125,19 @@ def _builtin_specs():
                 "params": {"time_limit": 0.1},
                 "description": f"Stockfish limited to UCI_Elo {elo}.",
             })
+    for lad in LADDER:
+        s = json.loads(json.dumps(lad))
+        s.update(builtin=True, rev="builtin", ladder=True)
+        if "uci_elo" in s:
+            if not sf:
+                continue
+            s.update(kind="uci", path=sf, est_elo=s["uci_elo"], params={"time_limit": 0.3},
+                     options={"UCI_LimitStrength": True, "UCI_Elo": s["uci_elo"], "Threads": 1, "Hash": 16})
+        else:
+            s["kind"] = "engine"
+            s["params"] = {**DEFAULT_PARAMS, "use_book": False, **s["params"]}
+        specs.append(s)
+    if sf:
         specs.append({
             "id": "stockfish-full", "name": "Stockfish (full strength)", "kind": "uci", "builtin": True,
             "rev": "builtin", "path": sf, "options": {"Threads": 1, "Hash": 64},
@@ -241,6 +292,19 @@ def _utility(score):
     return max(-20.0, min(20.0, score / 100))
 
 
+def _aggression(board, m):
+    """How 'aggressive' a move is: checks, captures, closing in on the enemy king."""
+    a = 0.0
+    if board.gives_check(m):
+        a += 1.0
+    if board.is_capture(m):
+        a += 0.5
+    ek = board.king(not board.turn)
+    if ek is not None:
+        a += 0.15 * (chess.square_distance(m.from_square, ek) - chess.square_distance(m.to_square, ek))
+    return a
+
+
 class EngineBot(BaseBot):
     """Search-based bot. Trained bots are EngineBots with learned eval/policy/book."""
 
@@ -262,8 +326,12 @@ class EngineBot(BaseBot):
                 m, c, total = hit
                 self.last_info = {"source": "book", "text": f"book move ({c}/{total} games)"}
                 return m
+        if p["blunder_rate"] and self.rng.random() < float(p["blunder_rate"]):
+            self.last_info = {"source": "blunder", "text": "random move (blunder)"}
+            return self.rng.choice(list(board.legal_moves))
         style = float(p["style_weight"]) if self.policy else 0.0
         temp = float(p["temperature"])
+        aggr = float(p["aggression"])
         prior = self.policy.probs(board) if self.policy else None
 
         if int(p["depth"]) <= 0 and prior:
@@ -273,7 +341,7 @@ class EngineBot(BaseBot):
             self.last_info = {"source": "policy", "text": f"style move (p={prior[move]:.2f})"}
             return move
 
-        margin = int(min(600, 30 + 250 * style + 300 * temp)) if (style or temp) else 0
+        margin = int(min(600, 30 + 250 * style + 300 * temp + 150 * abs(aggr))) if (style or temp or aggr) else 0
         res = self.searcher.search(board, margin=margin, prior=prior)
         if res.move is None:
             return random.choice(list(board.legal_moves))
@@ -285,6 +353,8 @@ class EngineBot(BaseBot):
                 u = min(u, best_u - res.margin / 100 - 3)
             if prior and style:
                 u += style * math.log(prior.get(m, 1e-6) + 1e-6)
+            if aggr:
+                u += aggr * _aggression(board, m)
             util[m] = u
         move = self._pick(util, temp)
         best_score = res.scores.get(move, res.score)
